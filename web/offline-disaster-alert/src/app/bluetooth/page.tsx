@@ -1213,13 +1213,14 @@ export default function Home() {
                                        opacity-0 pointer-events-none"
                         />
 
-                        {["Home", "Bluetooth", "About Us"]
+                        {/* {["Home", "Bluetooth", "About Us"]
                             .map(item => (
 
                             <li
                                 key={item}
                                 className="nav-item relative z-10"
                                 style={{ color: "#ffffff" }}
+                                
                             >
 
                                 <button
@@ -1237,7 +1238,35 @@ export default function Home() {
 
                             </li>
 
-                        ))}
+                        ))
+                        } */}
+                        {[
+    { name: "Home", href: "/" },
+    { name: "Bluetooth", href: "/bluetooth" },
+    { name: "About Us", href: "/aboutUs" }
+].map(item => (
+
+    <li
+        key={item.name}
+        className="nav-item relative z-10"
+        style={{ color: "#ffffff" }}
+    >
+
+        <a
+            href={item.href}
+            {...magnetic}
+            className="px-4 sm:px-8 py-3
+                       text-sm font-medium
+                       rounded-full
+                       cursor-pointer
+                       whitespace-nowrap"
+        >
+            {item.name}
+        </a>
+
+    </li>
+
+))}
 
                     </ul>
 
