@@ -17,8 +17,13 @@ const cached: MongooseCache = globalThis.mongooseCache ?? {
 globalThis.mongooseCache = cached;
 
 export async function connect(): Promise<typeof mongoose> {
-  if (cached.conn) {
+  if (cached.conn && mongoose.connection.readyState === 1) {
     return cached.conn;
+  }
+
+  if (mongoose.connection.readyState !== 1 && mongoose.connection.readyState !== 2) {
+    cached.conn = null;
+    cached.promise = null;
   }
 
   const mongoUri = process.env.MONGO_URI;
@@ -31,8 +36,24 @@ export async function connect(): Promise<typeof mongoose> {
       .connect(mongoUri, {
         bufferCommands: false,
       })
-      .then((mongooseInstance) => {
-        console.log("MongoDB connected successfully");
+      .then(async (mongooseInstance) => {
+        console.log(
+          `MongoDB connected successfully to database: ${mongooseInstance.connection.name}`
+        );
+        try {
+          const usersCol = mongooseInstance.connection.db?.collection("users");
+          if (usersCol) {
+            const indexes = await usersCol.indexes();
+            for (const idx of indexes) {
+              if (idx.name === "email_1" || idx.name === "username_1") {
+                await usersCol.dropIndex(idx.name);
+                console.log(`Dropped stale index ${idx.name} on users`);
+              }
+            }
+          }
+        } catch (indexErr) {
+          console.warn("Index check skipped:", indexErr);
+        }
         return mongooseInstance;
       })
       .catch((err) => {

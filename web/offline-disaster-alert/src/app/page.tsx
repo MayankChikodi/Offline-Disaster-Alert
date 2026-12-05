@@ -16,32 +16,41 @@ export default function Home() {
   const [regionId, setRegionId] = useState("R");
   const [zones, setZones] = useState<ZoneInput[]>([
     {
-      zone_id: "A_UPHILL",
+      zone_id: "A",
       slope_deg: 38,
       elevation_m: 1450,
       avg_daily_monsoon_rainfall_mm: 11,
     },
+    {
+      zone_id: "B",
+      slope_deg: 16,
+      elevation_m: 950,
+      avg_daily_monsoon_rainfall_mm: 5,
+    },
   ]);
 
   const [loading, setLoading] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<DisasterRecord | null>(null);
   const [history, setHistory] = useState<DisasterRecord[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
 
-  const fetchHistory = useCallback(async () => {
+  const fetchHistory = useCallback(async (): Promise<DisasterRecord[]> => {
     try {
       const res = await axios.get<{ success: boolean; data: DisasterRecord[] }>(
         "/api/home?limit=10"
       );
       if (res.data.success) {
         setHistory(res.data.data);
+        return res.data.data;
       }
     } catch (err) {
       console.error("Failed to load history:", err);
     } finally {
       setHistoryLoading(false);
     }
+    return [];
   }, []);
 
   useEffect(() => {
@@ -55,6 +64,9 @@ export default function Home() {
       })
       .catch((err) => {
         console.error("Failed to load history:", err);
+        if (active) {
+          setError("Could not load saved assessments from MongoDB.");
+        }
       })
       .finally(() => {
         if (active) {
@@ -114,8 +126,11 @@ export default function Home() {
       }>("/api/home", payload);
 
       if (res.data.success && res.data.data) {
-        setResult(res.data.data);
-        await fetchHistory();
+        const storedRecords = await fetchHistory();
+        const fromDb =
+          storedRecords.find((item) => item._id === res.data.data?._id) ??
+          res.data.data;
+        setResult(fromDb);
       } else {
         setError(res.data.error ?? "Unexpected response from server.");
       }
@@ -130,6 +145,62 @@ export default function Home() {
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setError(null);
+    setDeletingId(id);
+    try {
+      const res = await axios.delete<{ success: boolean; error?: string }>(
+        `/api/home?id=${encodeURIComponent(id)}`
+      );
+      if (res.data.success) {
+        if (result?._id === id) {
+          setResult(null);
+        }
+        await fetchHistory();
+      } else {
+        setError(res.data.error ?? "Failed to delete record.");
+      }
+    } catch (err) {
+      if (axios.isAxiosError(err)) {
+        const msg =
+          (err.response?.data as { error?: string } | undefined)?.error ??
+          err.message;
+        setError(msg);
+      } else {
+        setError("Failed to delete record.");
+      }
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleClearAll = async () => {
+    setError(null);
+    setDeletingId("all");
+    try {
+      const res = await axios.delete<{ success: boolean; error?: string }>(
+        "/api/home?all=true"
+      );
+      if (res.data.success) {
+        setResult(null);
+        setHistory([]);
+      } else {
+        setError(res.data.error ?? "Failed to clear records.");
+      }
+    } catch (err) {
+      if (axios.isAxiosError(err)) {
+        const msg =
+          (err.response?.data as { error?: string } | undefined)?.error ??
+          err.message;
+        setError(msg);
+      } else {
+        setError("Failed to clear records.");
+      }
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -325,9 +396,19 @@ export default function Home() {
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-semibold">Output</h2>
             {result && (
-              <span className="text-xs px-2 py-0.5 rounded bg-zinc-200 text-zinc-700">
-                source: {result.ml_source}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs px-2 py-0.5 rounded bg-zinc-200 text-zinc-700">
+                  source: {result.ml_source}
+                </span>
+                <button
+                  type="button"
+                  disabled={deletingId === result._id}
+                  onClick={() => handleDelete(result._id)}
+                  className="text-xs px-2 py-0.5 rounded border border-red-300 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                >
+                  {deletingId === result._id ? "Deleting..." : "Delete"}
+                </button>
+              </div>
             )}
           </div>
 
@@ -389,9 +470,21 @@ export default function Home() {
           )}
 
           <div className="pt-4 border-t border-zinc-200">
-            <h3 className="text-sm font-semibold mb-2">
-              Recent Saved Assessments (MongoDB)
-            </h3>
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-sm font-semibold">
+                Recent Saved Assessments (MongoDB)
+              </h3>
+              {history.length > 0 && (
+                <button
+                  type="button"
+                  disabled={deletingId === "all"}
+                  onClick={handleClearAll}
+                  className="text-xs text-red-600 hover:underline disabled:opacity-50"
+                >
+                  {deletingId === "all" ? "Clearing..." : "Clear All"}
+                </button>
+              )}
+            </div>
             {historyLoading ? (
               <p className="text-xs text-zinc-500">Loading...</p>
             ) : history.length === 0 ? (
@@ -399,17 +492,28 @@ export default function Home() {
             ) : (
               <ul className="space-y-1 text-xs">
                 {history.map((item) => (
-                  <li key={item._id}>
+                  <li
+                    key={item._id}
+                    className="flex items-center justify-between gap-2 p-1.5 rounded hover:bg-zinc-100 border border-transparent hover:border-zinc-200"
+                  >
                     <button
                       type="button"
                       onClick={() => setResult(item)}
-                      className="text-left w-full p-1.5 rounded hover:bg-zinc-100 border border-transparent hover:border-zinc-200"
+                      className="text-left flex-1"
                     >
                       Region <strong>{item.region_id}</strong> —{" "}
                       {item.output_1.regional_hazard_level} (
                       {item.zones.length} zone
                       {item.zones.length === 1 ? "" : "s"}) ·{" "}
                       {new Date(item.createdAt).toLocaleString()}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === item._id}
+                      onClick={() => handleDelete(item._id)}
+                      className="text-red-600 hover:underline shrink-0 disabled:opacity-50"
+                    >
+                      {deletingId === item._id ? "Deleting..." : "Delete"}
                     </button>
                   </li>
                 ))}

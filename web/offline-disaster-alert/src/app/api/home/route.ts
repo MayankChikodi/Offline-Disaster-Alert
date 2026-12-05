@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import axios from "axios";
+import mongoose from "mongoose";
 import { connect } from "@/dbConfig/dbconfig";
 import User from "@/models/userModel";
 import type {
@@ -241,15 +242,31 @@ export async function POST(request: NextRequest) {
       ml_source: source,
     });
 
+    const storedRecord = await User.findById(savedRecord._id).lean();
+    if (!storedRecord) {
+      throw new Error("Record was created but could not be read back from MongoDB.");
+    }
+
     return NextResponse.json(
       {
         success: true,
-        data: savedRecord,
+        data: storedRecord,
       },
       { status: 201 }
     );
   } catch (error) {
     console.error("POST /api/home error:", error);
+    if (axios.isAxiosError(error) && error.response) {
+      const status = error.response.status;
+      const data = error.response.data as
+        | { detail?: string; error?: string }
+        | undefined;
+      const detail = data?.detail ?? data?.error ?? error.message;
+      return NextResponse.json(
+        { success: false, error: detail },
+        { status: status >= 400 && status < 500 ? 400 : 502 }
+      );
+    }
     const message =
       error instanceof Error ? error.message : "Internal server error";
     return NextResponse.json(
@@ -287,6 +304,58 @@ export async function GET(request: NextRequest) {
     );
   } catch (error) {
     console.error("GET /api/home error:", error);
+    const message =
+      error instanceof Error ? error.message : "Internal server error";
+    return NextResponse.json(
+      { success: false, error: message },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    await connect();
+
+    const { searchParams } = new URL(request.url);
+    const deleteAll = searchParams.get("all") === "true";
+
+    if (deleteAll) {
+      const res = await User.deleteMany({});
+      return NextResponse.json(
+        {
+          success: true,
+          deletedCount: res.deletedCount ?? 0,
+        },
+        { status: 200 }
+      );
+    }
+
+    const id = searchParams.get("id")?.trim();
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json(
+        { success: false, error: "Valid assessment id is required." },
+        { status: 400 }
+      );
+    }
+
+    const deleted = await User.findByIdAndDelete(id).lean();
+    if (!deleted) {
+      return NextResponse.json(
+        { success: false, error: "Assessment not found." },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json(
+      {
+        success: true,
+        deletedId: id,
+      },
+      { status: 200 }
+    );
+  } catch (error) {
+    console.error("DELETE /api/home error:", error);
     const message =
       error instanceof Error ? error.message : "Internal server error";
     return NextResponse.json(

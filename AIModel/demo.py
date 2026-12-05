@@ -61,15 +61,15 @@ DEMO_RAINFALL_Z = [1.0, -1.0]
 def predict_risk(request, model, rainfall_values, rainfall_feature="Rainfall_z"):
     """Layer 1. Score each zone using the trained classifier."""
     rows = pd.DataFrame({
-        "slope_deg": [zone["slope_deg"] for zone in request["zones"]],
-        "elevation_m": [zone["elevation_m"] for zone in request["zones"]],
+        "slope_deg": [float(zone["slope_deg"]) for zone in request["zones"]],
+        "elevation_m": [float(zone["elevation_m"]) for zone in request["zones"]],
         rainfall_feature: rainfall_values,
     })
     scores = model.predict_proba(rows)[:, 1]
     return {
-        "region_id": request["region_id"],
+        "region_id": request["region_id"].strip(),
         "zones": [
-            {"zone_id": zone["zone_id"], "susceptibility_score": float(score)}
+            {"zone_id": zone["zone_id"].strip(), "susceptibility_score": float(score)}
             for zone, score in zip(request["zones"], scores)
         ],
     }
@@ -145,8 +145,25 @@ def prioritise_response(impact):
     }
 
 
+def get_zone_metadata(region_id, zone_id):
+    """Return configured village/road metadata, or sensible defaults for custom zones."""
+    region_zones = REGIONS.get(region_id, {})
+    if zone_id in region_zones:
+        return region_zones[zone_id]
+    return {
+        "village": f"Village {zone_id}",
+        "exposure": 0.65,
+        "access_difficulty": 0.50,
+        "access_roads": [f"{zone_id}_MAIN_RD"],
+    }
+
+
 def run_pipeline(request, model, rainfall_values, rainfall_feature="Rainfall_z"):
-    local_zones = REGIONS[request["region_id"]]
+    region_id = request["region_id"]
+    local_zones = {
+        zone["zone_id"]: get_zone_metadata(region_id, zone["zone_id"])
+        for zone in request["zones"]
+    }
     risk = predict_risk(request, model, rainfall_values, rainfall_feature)
     hazard = refine_hazard(risk)
     impact = analyse_impact(hazard, local_zones)
@@ -155,31 +172,46 @@ def run_pipeline(request, model, rainfall_values, rainfall_feature="Rainfall_z")
 
 
 def read_rainfall(request):
-    region = request["region_id"]
-    if region not in REGIONS:
-        raise ValueError(f"No local village and road data configured for region {region!r}.")
-    zones = request["zones"]
+    if not isinstance(request, dict):
+        raise ValueError("Request body must be a JSON object.")
+
+    region = request.get("region_id")
+    if not isinstance(region, str) or not region.strip():
+        raise ValueError("region_id must be a non-empty string.")
+
+    zones = request.get("zones")
     if not isinstance(zones, list) or not zones:
         raise ValueError("zones must be a nonempty list.")
 
     seen = set()
     rainfall_values = []
-    for zone in zones:
-        zone_id = zone["zone_id"]
-        if zone_id not in REGIONS[region] or zone_id in seen:
-            raise ValueError(f"Unknown or repeated zone_id: {zone_id!r}.")
+    for idx, zone in enumerate(zones):
+        if not isinstance(zone, dict):
+            raise ValueError(f"zones[{idx}] must be an object.")
+
+        zone_id = zone.get("zone_id")
+        if not isinstance(zone_id, str) or not zone_id.strip():
+            raise ValueError(f"zones[{idx}].zone_id must be a non-empty string.")
+        zone_id = zone_id.strip()
+
+        if zone_id in seen:
+            raise ValueError(f"Repeated zone_id: {zone_id!r}.")
         seen.add(zone_id)
 
-        slope = float(zone["slope_deg"])
-        elevation = float(zone["elevation_m"])
-        rainfall = float(zone[RAW_RAINFALL_COLUMN])
+        try:
+            slope = float(zone["slope_deg"])
+            elevation = float(zone["elevation_m"])
+            rainfall = float(zone[RAW_RAINFALL_COLUMN])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Zone {zone_id!r} must include numeric slope_deg, elevation_m, and {RAW_RAINFALL_COLUMN}."
+            ) from exc
+
         if not math.isfinite(elevation) or not 0 <= slope <= 90:
             raise ValueError(f"Invalid slope or elevation in zone {zone_id!r}.")
         if not math.isfinite(rainfall) or rainfall < 0:
             raise ValueError(f"Invalid rainfall in zone {zone_id!r}.")
 
-        zone["slope_deg"] = slope
-        zone["elevation_m"] = elevation
         rainfall_values.append(rainfall)
     return rainfall_values
 
